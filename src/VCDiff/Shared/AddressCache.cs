@@ -195,14 +195,14 @@ namespace VCDiff.Shared
             }
             else
             {
-                int encoded = VarIntBE.ParseInt32(sin);
+                long encoded = VarIntBE.ParseInt64(sin);
 
                 switch (encoded)
                 {
-                    case (int)VCDiffResult.ERROR:
+                    case (long)VCDiffResult.ERROR:
                         return encoded;
 
-                    case (int)VCDiffResult.EOD:
+                    case (long)VCDiffResult.EOD:
                         sin.Position = start;
                         return encoded;
                 }

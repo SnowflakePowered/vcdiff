@@ -236,6 +236,36 @@ namespace VCDiff.Decoders
             return true;
         }
 
+        private bool ParseInt64(out long value)
+        {
+            if ((int)VCDiffResult.SUCCESS != returnCode)
+            {
+                value = 0;
+                return false;
+            }
+            if (chunk.IsEmpty)
+            {
+                value = 0;
+                returnCode = (int)VCDiffResult.EOD;
+                return false;
+            }
+
+            long parsed = VarIntBE.ParseInt64(buffer);
+            switch (parsed)
+            {
+                case (int)VCDiffResult.ERROR:
+                    value = 0;
+                    return false;
+
+                case (int)VCDiffResult.EOD:
+                    value = 0;
+                    return false;
+            }
+            chunk.Position = buffer.Position;
+            value = parsed;
+            return true;
+        }
+
         private bool ParseUInt32(out uint value)
         {
             if ((int)VCDiffResult.SUCCESS != returnCode)
@@ -274,13 +304,12 @@ namespace VCDiff.Decoders
 
         private bool ParseSourceSegmentLengthAndPosition(long from, out long sourceLength, out long sourcePosition)
         {
-            if (!ParseInt32(out int outLength))
+            if (!ParseInt64(out sourceLength))
             {
                 sourceLength = 0;
                 sourcePosition = 0;
                 return false;
             }
-            sourceLength = outLength;
             if (sourceLength > from)
             {
                 returnCode = (int)VCDiffResult.ERROR;
@@ -288,13 +317,12 @@ namespace VCDiff.Decoders
                 sourcePosition = 0;
                 return false;
             }
-            if (!ParseInt32(out int outPos))
+            if (!ParseInt64(out sourcePosition))
             {
                 sourcePosition = 0;
                 sourceLength = 0;
                 return false;
             }
-            sourcePosition = outPos;
             if (sourcePosition > from)
             {
                 returnCode = (int)VCDiffResult.ERROR;
@@ -371,7 +399,7 @@ namespace VCDiff.Decoders
             deltaEncodingLength = deltaLength;
 
             deltaEncodingStart = chunk.ParsedSize;
-            if (!ParseInt32(out int outTargetLength))
+            if (!ParseInt64(out long outTargetLength))
             {
                 targetWindowLength = 0;
                 return false;
