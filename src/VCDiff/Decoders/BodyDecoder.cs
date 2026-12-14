@@ -17,7 +17,6 @@ namespace VCDiff.Decoders
         private TSourceBuffer source;
         private TDeltaBuffer delta;
         private AddressCache addressCache;
-        private MemoryStream targetData;
         private byte[] target;
         private CustomCodeTableDecoder? customTable;
         private readonly bool disableChecksums;
@@ -48,22 +47,35 @@ namespace VCDiff.Decoders
             this.outputStream = decodedTarget;
             this.source = source;
             this.delta = delta;
-            this.targetData = Pool.MemoryStreamManager.GetStream(nameof(BodyDecoder<TWindowDecoderByteBuffer, TSourceBuffer, TDeltaBuffer>), (int) w.TargetWindowLength, true);
-            this.target = targetData.GetBuffer();
+            this.target = Pool.Bytes.Rent((int)w.TargetWindowLength);
             this.disableChecksums = disableChecksums;
         }
 
         private VCDiffResult DecodeInterleaveCore()
         {
-            VCDiffResult result = VCDiffResult.SUCCESS;
             //since interleave expected then the last point that was most likely decoded was the lengths section
             //so following is all data for the add run copy etc
-            long interleaveLength = window.InstructionAndSizesLength;
-            using var previous = Pool.MemoryStreamManager.GetStream(nameof(BodyDecoder<TWindowDecoderByteBuffer, TSourceBuffer, TDeltaBuffer>), (int) interleaveLength);
+            int unread = (int)window.InstructionAndSizesLength;
+            byte[] previous = Pool.Bytes.Rent(unread);
+            try
+            {
+                return DecodeInterleaveCore(previous, unread);
+            }
+            finally
+            {
+                Pool.Bytes.Return(previous);
+            }
+        }
+
+        private VCDiffResult DecodeInterleaveCore(byte[] previous, int unread)
+        {
+            VCDiffResult result = VCDiffResult.SUCCESS;
+            int buffered = 0;
             int lastDecodedSize = 0;
+            byte lastDecodedMode = 0;
             VCDiffInstructionType lastDecodedInstruction = VCDiffInstructionType.NOOP;
 
-            while (interleaveLength > 0)
+            while (unread > 0)
             {
                 if (!delta.CanRead)
                 {
@@ -74,10 +86,14 @@ namespace VCDiff.Decoders
 
                 //try to read in all interleaved bytes
                 //if not then it will buffer for next time
-                previous.Write(delta.ReadBytesAsSpan((int)interleaveLength));
-                using ByteBuffer incoming = new ByteBuffer(previous.GetBuffer().AsMemory(0, (int)previous.Length));
-                previous.SetLength(0);
-                long initialLength = incoming.Length;
+                int read = delta.ReadBytesToSpan(previous.AsSpan(buffered, unread)).Length;
+                if (read == 0)
+                {
+                    return VCDiffResult.EOD;
+                }
+                unread -= read;
+                buffered += read;
+                using ByteBuffer incoming = new ByteBuffer(previous.AsMemory(0, buffered));
 
                 InstructionDecoder instrDecoder = new InstructionDecoder(incoming, customTable);
 
@@ -90,6 +106,7 @@ namespace VCDiff.Decoders
                     if (lastDecodedSize > 0 && lastDecodedInstruction != VCDiffInstructionType.NOOP)
                     {
                         decodedSize = lastDecodedSize;
+                        mode = lastDecodedMode;
                         instruction = lastDecodedInstruction;
                     }
                     else
@@ -112,18 +129,15 @@ namespace VCDiff.Decoders
                     //buffered for the next loop
                     lastDecodedInstruction = instruction;
                     lastDecodedSize = decodedSize;
+                    lastDecodedMode = mode;
 
                     if (didBreakBeforeComplete)
                     {
                         //we don't have all the data so store this pointer into a temporary list to resolve next loop
                         didBreakBeforeComplete = true;
-                        interleaveLength -= incoming.Position;
-
-                        if (initialLength - incoming.Position > 0)
-                        {
-                            previous.Write(incoming.ReadBytesAsSpan((int)(initialLength - incoming.Position)));
-                        }
-
+                        int consumed = (int)incoming.Position;
+                        buffered -= consumed;
+                        previous.AsSpan(consumed, buffered).CopyTo(previous);
                         break;
                     }
 
@@ -154,13 +168,9 @@ namespace VCDiff.Decoders
                     {
                         //we don't have all the data so store this pointer into a temporary list to resolve next loop
                         didBreakBeforeComplete = true;
-                        interleaveLength -= incoming.Position;
-
-                        if (initialLength - incoming.Position > 0)
-                        {
-                            previous.Write(incoming.ReadBytesAsSpan((int)(initialLength - incoming.Position)));
-                        }
-
+                        int consumed = (int)incoming.Position;
+                        buffered -= consumed;
+                        previous.AsSpan(consumed, buffered).CopyTo(previous);
                         break;
                     }
 
@@ -171,7 +181,7 @@ namespace VCDiff.Decoders
 
                 if (!didBreakBeforeComplete)
                 {
-                    interleaveLength -= initialLength;
+                    buffered = 0;
                 }
             }
 
@@ -417,7 +427,7 @@ namespace VCDiff.Decoders
 
         public void Dispose()
         {
-            targetData.Dispose();
+            Pool.Bytes.Return(target);
         }
     }
 }
