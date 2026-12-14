@@ -19,6 +19,8 @@ namespace VCDiff.Encoders
         private RollingHash hasher;
         private int bufferSize;
 
+        private const int MaxWindowSize = 0x7FFFFFC7;
+
         private static readonly byte[] MagicBytes = { 0xD6, 0xC3, 0xC4, 0x00, 0x00 };
         private static readonly byte[] MagicBytesExtended = { 0xD6, 0xC3, 0xC4, (byte)'S', 0x00 };
         private int blockSize;
@@ -103,9 +105,8 @@ namespace VCDiff.Encoders
             if (maxBufferSize <= 0)
                 maxBufferSize = 1;
 
-            this.bufferSize = maxBufferSize * 1024 * 1024;
-            if (target.Length <= maxBufferSize)
-                this.bufferSize = (int) target.Length;
+            long requestedBufferSize = Math.Min((long)maxBufferSize * 1024 * 1024, MaxWindowSize);
+            this.bufferSize = (int)Math.Min(requestedBufferSize, target.Length);
 
             this.blockSize = blockSize;
             this.chunkSize = chunkSize < 2 ? this.blockSize * 2 : chunkSize;
