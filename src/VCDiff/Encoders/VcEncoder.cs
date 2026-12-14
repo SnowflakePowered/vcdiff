@@ -274,11 +274,17 @@ namespace VCDiff.Encoders
 
         private void Encode_Setup(bool interleaved, ChecksumFormat checksumFormat, out ChunkEncoder chunkEncoder, out Memory<byte> buf)
         {
-            var dictionary = new BlockHash(oldData!, 0, hasher, blockSize);
-            dictionary.AddAllBlocks();
-            oldData!.Position = 0;
-
-            chunkEncoder = new ChunkEncoder(dictionary, oldData, hasher, checksumFormat, interleaved, chunkSize);
+            if (WordHashMatcher.Supports(blockSize))
+            {
+                chunkEncoder = new ChunkEncoder(WordHashMatcher.Create(oldData!, blockSize), blockSize, oldData!, hasher, checksumFormat, interleaved, chunkSize);
+            }
+            else
+            {
+                var dictionary = new BlockHash(oldData!, 0, hasher, blockSize);
+                dictionary.AddAllBlocks();
+                oldData!.Position = 0;
+                chunkEncoder = new ChunkEncoder(dictionary, oldData, hasher, checksumFormat, interleaved, chunkSize);
+            }
             buf = new Memory<byte>(new byte[bufferSize]);
         }
 
