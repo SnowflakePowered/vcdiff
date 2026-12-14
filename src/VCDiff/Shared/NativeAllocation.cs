@@ -24,7 +24,7 @@ namespace VCDiff.Shared
             OwnsAllocation = false;
         }
 
-        public unsafe Span<byte> AsSpan() => new Span<byte>((void*) Pointer, (int)NumItems);
+        public unsafe Span<byte> AsSpan() => new Span<byte>((void*) Pointer, checked((int)NumItems));
 
         public unsafe Span<byte> AsSpan(long offset, int length) => new Span<byte>((void*)(Pointer + offset), length);
 
