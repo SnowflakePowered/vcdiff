@@ -61,9 +61,14 @@ namespace VCDiff.Encoders
             while (remaining > 0)
             {
                 int chunk = (int)Math.Min(remaining, int.MaxValue);
-                source.Read(_nativeAllocation.AsSpan(position, chunk));
-                position += chunk;
-                remaining -= chunk;
+                int read = source.Read(_nativeAllocation.AsSpan(position, chunk));
+                if (read <= 0)
+                {
+                    _nativeAllocation.Dispose();
+                    throw new EndOfStreamException();
+                }
+                position += read;
+                remaining -= read;
             }
             this.oldData = new ByteBuffer(_nativeAllocation);
 
