@@ -69,7 +69,7 @@ namespace VCDiff.Decoders
 
         private VCDiffResult DecodeInterleaveCore(byte[] previous, int unread)
         {
-            VCDiffResult result = VCDiffResult.SUCCESS;
+            VCDiffResult result;
             int buffered = 0;
             int lastDecodedSize = 0;
             byte lastDecodedMode = 0;

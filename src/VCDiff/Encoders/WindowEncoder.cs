@@ -193,6 +193,9 @@ namespace VCDiff.Encoders
                             addressForCopy.WriteByte((byte)encodedAddr);
                         }
                         break;
+
+                    default:
+                        throw new InvalidOperationException($"Unexpected pending instruction {instruction.Type}.");
                 }
 
                 here += instruction.Size;
@@ -339,7 +342,7 @@ namespace VCDiff.Encoders
             pendingData.Dispose();
         }
 
-        private readonly struct PendingInstruction
+        private readonly struct PendingInstruction : IEquatable<PendingInstruction>
         {
             public readonly VCDiffInstructionType Type;
             public readonly int Size;
@@ -351,6 +354,12 @@ namespace VCDiff.Encoders
                 Size = size;
                 Value = value;
             }
+
+            public bool Equals(PendingInstruction other) => Type == other.Type && Size == other.Size && Value == other.Value;
+
+            public override bool Equals(object? obj) => obj is PendingInstruction other && Equals(other);
+
+            public override int GetHashCode() => ((int)Type * 397 ^ Size) * 397 ^ Value.GetHashCode();
         }
     }
 }

@@ -16,17 +16,29 @@ namespace VCDiff.Encoders
         unsafe ulong Seed(byte* block);
     }
 
-    internal readonly struct WordBlock8 : IWordBlock
+    internal readonly struct WordBlock8 : IWordBlock, IEquatable<WordBlock8>
     {
         public int Size => 8;
+
+        public bool Equals(WordBlock8 other) => true;
+
+        public override bool Equals(object? obj) => obj is WordBlock8;
+
+        public override int GetHashCode() => 8;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public unsafe ulong Seed(byte* block) => Unsafe.ReadUnaligned<ulong>(block);
     }
 
-    internal readonly struct WordBlock16 : IWordBlock
+    internal readonly struct WordBlock16 : IWordBlock, IEquatable<WordBlock16>
     {
         public int Size => 16;
+
+        public bool Equals(WordBlock16 other) => true;
+
+        public override bool Equals(object? obj) => obj is WordBlock16;
+
+        public override int GetHashCode() => 16;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public unsafe ulong Seed(byte* block) => Fold(Unsafe.ReadUnaligned<ulong>(block), block + 8);
@@ -36,9 +48,15 @@ namespace VCDiff.Encoders
             => unchecked(seed * 0x9E3779B97F4A7C15UL + Unsafe.ReadUnaligned<ulong>(nextWord));
     }
 
-    internal readonly struct WordBlock32 : IWordBlock
+    internal readonly struct WordBlock32 : IWordBlock, IEquatable<WordBlock32>
     {
         public int Size => 32;
+
+        public bool Equals(WordBlock32 other) => true;
+
+        public override bool Equals(object? obj) => obj is WordBlock32;
+
+        public override int GetHashCode() => 32;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public unsafe ulong Seed(byte* block)
@@ -80,17 +98,23 @@ namespace VCDiff.Encoders
                 {
                     uint mask = Vector128.Equals(Vector128.Load(x + i), Vector128.Load(y + i)).ExtractMostSignificantBits();
                     if (mask != 0xFFFF)
+                    {
                         return i + BitOperations.TrailingZeroCount(~mask);
+                    }
                 }
             }
 #endif
             for (; i + 8 <= length; i += 8)
             {
                 if (Unsafe.ReadUnaligned<ulong>(x + i) != Unsafe.ReadUnaligned<ulong>(y + i))
+                {
                     break;
+                }
             }
             while (i < length && x[i] == y[i])
+            {
                 i++;
+            }
             return i;
         }
 
@@ -105,17 +129,23 @@ namespace VCDiff.Encoders
                 {
                     uint mask = Vector128.Equals(Vector128.Load(xEnd - i - 16), Vector128.Load(yEnd - i - 16)).ExtractMostSignificantBits();
                     if (mask != 0xFFFF)
+                    {
                         return i + BitOperations.LeadingZeroCount(~mask << 16);
+                    }
                 }
             }
 #endif
             for (; i + 8 <= length; i += 8)
             {
                 if (Unsafe.ReadUnaligned<ulong>(xEnd - i - 8) != Unsafe.ReadUnaligned<ulong>(yEnd - i - 8))
+                {
                     break;
+                }
             }
             while (i < length && xEnd[-1 - i] == yEnd[-1 - i])
+            {
                 i++;
+            }
             return i;
         }
     }
@@ -128,7 +158,8 @@ namespace VCDiff.Encoders
         private readonly ulong bucketMask;
         private readonly uint* heads;
         private readonly uint* links;
-        private NativeAllocation<uint> index;
+        private readonly NativeAllocation<uint> index;
+        private bool disposed;
 
         public WordHashMatcher(ByteBuffer dictionary)
         {
@@ -137,11 +168,15 @@ namespace VCDiff.Encoders
             sourceLength = dictionary.Length;
             long blocks = sourceLength / blockSize;
             if (blocks >= uint.MaxValue)
+            {
                 throw new ArgumentOutOfRangeException(nameof(dictionary), "The source has too many blocks for the block size.");
+            }
 
             long buckets = 256;
             while (buckets < blocks * 2)
+            {
                 buckets <<= 1;
+            }
             bucketMask = (ulong)(buckets - 1);
 
             index = new NativeAllocation<uint>(buckets + blocks);
@@ -189,25 +224,31 @@ namespace VCDiff.Encoders
             {
                 long offset = (long)(entry - 1) * blockSize;
                 if (source[offset] != firstByte)
+                {
                     continue;
+                }
 
                 long right = WordHashMatcher.MatchForward(probe, source + offset, Math.Min(forwardLimit, sourceLength - offset));
                 long left = 0;
                 if (backwardLimit > 0 && offset > 0 && probe[-1] == source[offset - 1])
+                {
                     left = WordHashMatcher.MatchBackward(probe, source + offset, Math.Min(backwardLimit, offset));
+                }
 
                 match.ReplaceIfBetterMatch(left + right, offset - left, backwardLimit - left);
                 if (match.size == targetEnd - targetStart)
+                {
                     break;
+                }
             }
         }
 
         public void Dispose()
         {
-            if (index.Pointer != null)
+            if (!disposed)
             {
                 index.Dispose();
-                index.Pointer = null;
+                disposed = true;
             }
             GC.SuppressFinalize(this);
         }

@@ -170,8 +170,14 @@ namespace VCDiff.Decoders
                 if (!delta.CanRead) return VCDiffResult.EOD;
                 
                 int headerLength = VarIntBE.ParseInt32(delta);
-                if (headerLength < 0) return (VCDiffResult)headerLength;
-                if (headerLength > delta.Length - delta.Position) return VCDiffResult.EOD;
+                if (headerLength < 0)
+                {
+                    return (VCDiffResult)headerLength;
+                }
+                if (headerLength > delta.Length - delta.Position)
+                {
+                    return VCDiffResult.EOD;
+                }
                 delta.Position += headerLength;
             }
 
