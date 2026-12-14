@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
 using VCDiff.Includes;
@@ -9,7 +10,10 @@ namespace VCDiff.Encoders
     internal class WindowEncoder : IDisposable
     {
         private int maxMode;
-        private long dictionarySize;
+        private readonly long maxSourceSegmentLength;
+        private bool hasSourceSegment;
+        private long sourceSegmentStart;
+        private long sourceSegmentEnd;
         private long targetLength;
         private CodeTable table;
         private int lastOpcodeIndex;
@@ -18,6 +22,8 @@ namespace VCDiff.Encoders
         private MemoryStream instructionAndSizes;
         private MemoryStream dataForAddAndRun;
         private MemoryStream addressForCopy;
+        private readonly MemoryStream pendingData = new MemoryStream();
+        private readonly List<PendingInstruction> pendingInstructions = new List<PendingInstruction>();
 
         public ChecksumFormat ChecksumFormat { get; }
 
@@ -28,12 +34,12 @@ namespace VCDiff.Encoders
         //This is a window encoder for the VCDIFF format
         //if you are not including a checksum simply pass 0 to checksum
         //it will be ignored
-        public WindowEncoder(long dictionarySize, uint checksum, ChecksumFormat checksumFormat, bool interleaved)
+        public WindowEncoder(long maxSourceSegmentLength, uint checksum, ChecksumFormat checksumFormat, bool interleaved)
         {
             this.Checksum = checksum;
             this.ChecksumFormat = checksumFormat;
             this.IsInterleaved = interleaved;
-            this.dictionarySize = dictionarySize;
+            this.maxSourceSegmentLength = maxSourceSegmentLength;
 
             // The encoder currently doesn't support encoding with a custom table
             // will be added in later since it will be easy as decoding is already implemented
@@ -113,34 +119,88 @@ namespace VCDiff.Encoders
 
         public void Add(ReadOnlySpan<byte> data)
         {
-            EncodeInstruction(VCDiffInstructionType.ADD, data.Length);
-            dataForAddAndRun.Write(data);
+            pendingInstructions.Add(new PendingInstruction(VCDiffInstructionType.ADD, data.Length, pendingData.Length));
+            pendingData.Write(data);
             targetLength += data.Length;
         }
 
-#if NET5_0 || NET5_0_OR_GREATER
-        [SkipLocalsInit]
-#endif
+        public bool CanCopy(long offset, long length)
+        {
+            if (!hasSourceSegment)
+            {
+                return length <= maxSourceSegmentLength;
+            }
+
+            long start = Math.Min(sourceSegmentStart, offset);
+            long end = Math.Max(sourceSegmentEnd, offset + length);
+            return end - start <= maxSourceSegmentLength;
+        }
+
         public void Copy(long offset, int length)
         {
-            byte mode = addrCache.EncodeAddress(offset, dictionarySize + targetLength, out long encodedAddr);
-            EncodeInstruction(VCDiffInstructionType.COPY, length, mode);
-            if (addrCache.WriteAddressAsVarint(mode))
+            if (!hasSourceSegment)
             {
-                VarIntBE.AppendInt64(encodedAddr, addressForCopy);
+                sourceSegmentStart = offset;
+                sourceSegmentEnd = offset + length;
+                hasSourceSegment = true;
             }
             else
             {
-                addressForCopy.WriteByte((byte)encodedAddr);
+                sourceSegmentStart = Math.Min(sourceSegmentStart, offset);
+                sourceSegmentEnd = Math.Max(sourceSegmentEnd, offset + length);
             }
+
+            pendingInstructions.Add(new PendingInstruction(VCDiffInstructionType.COPY, length, offset));
             targetLength += length;
         }
 
         public void Run(int size, byte b)
         {
-            EncodeInstruction(VCDiffInstructionType.RUN, size);
-            dataForAddAndRun.WriteByte(b);
+            pendingInstructions.Add(new PendingInstruction(VCDiffInstructionType.RUN, size, b));
             targetLength += size;
+        }
+
+#if NET5_0 || NET5_0_OR_GREATER
+        [SkipLocalsInit]
+#endif
+        private void EmitPendingInstructions(long segmentStart, long segmentLength)
+        {
+            byte[] data = pendingData.GetBuffer();
+            long here = segmentLength;
+
+            foreach (var instruction in pendingInstructions)
+            {
+                switch (instruction.Type)
+                {
+                    case VCDiffInstructionType.ADD:
+                        EncodeInstruction(VCDiffInstructionType.ADD, instruction.Size);
+                        dataForAddAndRun.Write(data, (int)instruction.Value, instruction.Size);
+                        break;
+
+                    case VCDiffInstructionType.RUN:
+                        EncodeInstruction(VCDiffInstructionType.RUN, instruction.Size);
+                        dataForAddAndRun.WriteByte((byte)instruction.Value);
+                        break;
+
+                    case VCDiffInstructionType.COPY:
+                        byte mode = addrCache.EncodeAddress(instruction.Value - segmentStart, here, out long encodedAddr);
+                        EncodeInstruction(VCDiffInstructionType.COPY, instruction.Size, mode);
+                        if (addrCache.WriteAddressAsVarint(mode))
+                        {
+                            VarIntBE.AppendInt64(encodedAddr, addressForCopy);
+                        }
+                        else
+                        {
+                            addressForCopy.WriteByte((byte)encodedAddr);
+                        }
+                        break;
+                }
+
+                here += instruction.Size;
+            }
+
+            pendingInstructions.Clear();
+            pendingData.SetLength(0);
         }
 
         private int CalculateLengthOfTheDeltaEncoding()
@@ -182,19 +242,26 @@ namespace VCDiff.Encoders
 
         public void Output(Stream outputStream)
         {
+            long segmentStart = hasSourceSegment ? sourceSegmentStart : 0;
+            long segmentLength = hasSourceSegment ? sourceSegmentEnd - sourceSegmentStart : 0;
+            EmitPendingInstructions(segmentStart, segmentLength);
+
             int lengthOfDelta = CalculateLengthOfTheDeltaEncoding();
+
+            byte winIndicator = hasSourceSegment ? (byte)VCDiffWindowFlags.VCDSOURCE : (byte)0;
 
             //Google's Checksum Implementation Support
             if (this.ChecksumFormat != ChecksumFormat.None)
             {
-                outputStream.WriteByte((byte)VCDiffWindowFlags.VCDSOURCE | (byte)VCDiffWindowFlags.VCDCHECKSUM); //win indicator
+                winIndicator |= (byte)VCDiffWindowFlags.VCDCHECKSUM;
             }
-            else
+            outputStream.WriteByte(winIndicator); //win indicator
+
+            if (hasSourceSegment)
             {
-                outputStream.WriteByte((byte)VCDiffWindowFlags.VCDSOURCE); //win indicator
+                VarIntBE.AppendInt64(segmentLength, outputStream);
+                VarIntBE.AppendInt64(segmentStart, outputStream);
             }
-            VarIntBE.AppendInt64(dictionarySize, outputStream); //dictionary size
-            VarIntBE.AppendInt32(0, outputStream); //dictionary start position 0 is default aka encompass the whole dictionary
 
             VarIntBE.AppendInt32(lengthOfDelta, outputStream); //length of delta
 
@@ -270,6 +337,21 @@ namespace VCDiff.Encoders
             instructionAndSizes.Dispose();
             dataForAddAndRun.Dispose();
             addressForCopy.Dispose();
+            pendingData.Dispose();
+        }
+
+        private readonly struct PendingInstruction
+        {
+            public readonly VCDiffInstructionType Type;
+            public readonly int Size;
+            public readonly long Value;
+
+            public PendingInstruction(VCDiffInstructionType type, int size, long value)
+            {
+                Type = type;
+                Size = size;
+                Value = value;
+            }
         }
     }
 }

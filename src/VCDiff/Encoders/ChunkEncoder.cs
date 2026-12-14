@@ -63,7 +63,7 @@ namespace VCDiff.Encoders
                 _ => 0
             };
 
-            windowEncoder = new WindowEncoder(oldData.Length, checksum, this.checksumFormat, this.interleaved);
+            windowEncoder = new WindowEncoder(int.MaxValue - newData.Length, checksum, this.checksumFormat, this.interleaved);
 
             oldData.Position = 0;
             newData.Position = 0;
@@ -133,7 +133,7 @@ namespace VCDiff.Encoders
             BlockHash.Match bestMatch = new BlockHash.Match();
 
             dictionary.FindBestMatch(hash, candidateStart, unencodedStart, unencodedSize, newDataPtr, newData, ref bestMatch);
-            if (bestMatch.size < minBlockSize)
+            if (bestMatch.size < minBlockSize || windowEncoder == null || !windowEncoder.CanCopy(bestMatch.sOffset, bestMatch.size))
             {
                 return 0;
             }
