@@ -303,20 +303,14 @@ namespace VCDiff.Decoders
         {
             long hereAddress = window.SourceSegmentLength + this.TotalBytesDecoded;
             long decodedAddress = addressCache.DecodeAddress(hereAddress, mode, addresses);
-            switch ((VCDiffResult)decodedAddress)
+            if (decodedAddress == (long)VCDiffResult.EOD)
             {
-                case VCDiffResult.ERROR:
-                    return VCDiffResult.ERROR;
+                return VCDiffResult.EOD;
+            }
 
-                case VCDiffResult.EOD:
-                    return VCDiffResult.EOD;
-
-                default:
-                    if (decodedAddress < 0 || decodedAddress > hereAddress)
-                    {
-                        return VCDiffResult.ERROR;
-                    }
-                    break;
+            if (decodedAddress < 0 || decodedAddress > hereAddress)
+            {
+                return VCDiffResult.ERROR;
             }
 
             // Copy all data from source segment
