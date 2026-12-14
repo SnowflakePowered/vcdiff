@@ -19,7 +19,7 @@ namespace VCDiff.Encoders
         private RollingHash hasher;
         private int bufferSize;
 
-        private const int MaxWindowSize = 0x7FFFFFC7;
+        private const int MaxWindowSize = 1 << 30;
 
         private static readonly byte[] MagicBytes = { 0xD6, 0xC3, 0xC4, 0x00, 0x00 };
         private static readonly byte[] MagicBytesExtended = { 0xD6, 0xC3, 0xC4, (byte)'S', 0x00 };

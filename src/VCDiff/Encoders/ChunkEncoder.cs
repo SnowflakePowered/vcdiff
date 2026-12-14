@@ -18,6 +18,8 @@ namespace VCDiff.Encoders
         private RollingHash hasher;
         private bool interleaved;
         private ChecksumFormat checksumFormat;
+        private Stream? outputStream;
+        private long windowStart;
 
         /// <summary>
         /// Performs the actual encoding of a chunk of data into the VCDiff format
@@ -52,18 +54,9 @@ namespace VCDiff.Encoders
         /// <param name="outputStream">the out stream</param>
         public unsafe void EncodeChunk(ByteBuffer newData, Stream outputStream)
         {
-            newData.Position = 0;
-            var checksumBytes = newData.ReadBytesAsSpan((int)newData.Length);
-
-            uint checksum = this.checksumFormat switch
-            {
-                ChecksumFormat.SDCH => Checksum.ComputeGoogleAdler32(checksumBytes),
-                ChecksumFormat.Xdelta3 => Checksum.ComputeXdelta3Adler32(checksumBytes),
-                ChecksumFormat.None => 0,
-                _ => 0
-            };
-
-            windowEncoder = new WindowEncoder(int.MaxValue - newData.Length, checksum, this.checksumFormat, this.interleaved);
+            this.outputStream = outputStream;
+            windowStart = 0;
+            windowEncoder = CreateWindowEncoder(newData);
 
             oldData.Position = 0;
             newData.Position = 0;
@@ -120,7 +113,30 @@ namespace VCDiff.Encoders
             }
 
             //output the final window
-            windowEncoder.Output(outputStream);
+            FlushWindow(newData, newData.Length);
+        }
+
+        private WindowEncoder CreateWindowEncoder(ByteBuffer newData)
+        {
+            return new WindowEncoder(int.MaxValue - newData.Length, this.checksumFormat, this.interleaved);
+        }
+
+        private void FlushWindow(ByteBuffer newData, long windowEnd)
+        {
+            newData.Position = windowStart;
+            var windowBytes = newData.ReadBytesAsSpan((int)(windowEnd - windowStart));
+
+            windowEncoder!.Checksum = this.checksumFormat switch
+            {
+                ChecksumFormat.SDCH => Checksum.ComputeGoogleAdler32(windowBytes),
+                ChecksumFormat.Xdelta3 => Checksum.ComputeXdelta3Adler32(windowBytes),
+                _ => 0
+            };
+
+            windowEncoder.Output(outputStream!);
+            windowEncoder.Dispose();
+            windowEncoder = null;
+            windowStart = windowEnd;
         }
 
         //currently does not support looking in target
@@ -133,18 +149,24 @@ namespace VCDiff.Encoders
             BlockHash.Match bestMatch = new BlockHash.Match();
 
             dictionary.FindBestMatch(hash, candidateStart, unencodedStart, unencodedSize, newDataPtr, newData, ref bestMatch);
-            if (bestMatch.size < minBlockSize || windowEncoder == null || !windowEncoder.CanCopy(bestMatch.sOffset, bestMatch.size))
+            if (bestMatch.size < minBlockSize)
             {
                 return 0;
+            }
+
+            if (!windowEncoder!.CanCopy(bestMatch.sOffset, bestMatch.size))
+            {
+                FlushWindow(newData, unencodedStart);
+                windowEncoder = CreateWindowEncoder(newData);
             }
 
             if (bestMatch.tOffset > 0)
             {
                 newData.Position = unencodedStart;
-                windowEncoder?.Add(newData.ReadBytesAsSpan((int)bestMatch.tOffset));
+                windowEncoder.Add(newData.ReadBytesAsSpan((int)bestMatch.tOffset));
             }
 
-            windowEncoder?.Copy(bestMatch.sOffset, (int)bestMatch.size);
+            windowEncoder.Copy(bestMatch.sOffset, (int)bestMatch.size);
 
             return bestMatch.size + bestMatch.tOffset;
         }

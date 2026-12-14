@@ -29,14 +29,13 @@ namespace VCDiff.Encoders
 
         public bool IsInterleaved { get; }
 
-        public uint Checksum { get; }
+        public uint Checksum { get; set; }
 
         //This is a window encoder for the VCDIFF format
         //if you are not including a checksum simply pass 0 to checksum
         //it will be ignored
-        public WindowEncoder(long maxSourceSegmentLength, uint checksum, ChecksumFormat checksumFormat, bool interleaved)
+        public WindowEncoder(long maxSourceSegmentLength, ChecksumFormat checksumFormat, bool interleaved)
         {
-            this.Checksum = checksum;
             this.ChecksumFormat = checksumFormat;
             this.IsInterleaved = interleaved;
             this.maxSourceSegmentLength = maxSourceSegmentLength;
@@ -255,7 +254,7 @@ namespace VCDiff.Encoders
             {
                 winIndicator |= (byte)VCDiffWindowFlags.VCDCHECKSUM;
             }
-            outputStream.WriteByte(winIndicator); //win indicator
+            outputStream.WriteByte(winIndicator);
 
             if (hasSourceSegment)
             {
