@@ -20,6 +20,7 @@ namespace VCDiff.Encoders
         private int bufferSize;
 
         private const int MaxWindowSize = 1 << 30;
+        private const int SourceReadChunkSize = 16 << 20;
 
         private static readonly byte[] MagicBytes = { 0xD6, 0xC3, 0xC4, 0x00, 0x00 };
         private static readonly byte[] MagicBytesExtended = { 0xD6, 0xC3, 0xC4, (byte)'S', 0x00 };
@@ -60,7 +61,7 @@ namespace VCDiff.Encoders
             long position = 0;
             while (remaining > 0)
             {
-                int chunk = (int)Math.Min(remaining, int.MaxValue);
+                int chunk = (int)Math.Min(remaining, SourceReadChunkSize);
                 int read = source.Read(_nativeAllocation.AsSpan(position, chunk));
                 if (read <= 0)
                 {
