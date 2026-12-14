@@ -15,6 +15,7 @@ namespace VCDiff.Decoders
     {
         private readonly bool _ownsSources;
         private bool _disposed;
+        private Stream? _decompressedSource;
 
         /// <summary>
         /// Creates a new VCDIFF decoder.
@@ -30,6 +31,33 @@ namespace VCDiff.Decoders
             _ownsSources = true;
         }
 
+        public VcDecoder(Stream source, Stream delta, Stream outputStream, bool decompressSource, int maxTargetFileSize = WindowDecoderBase.DefaultMaxTargetFileSize, bool disableChecksums = false)
+            : this(source, delta, outputStream, maxTargetFileSize, disableChecksums)
+        {
+            if (!decompressSource)
+            {
+                return;
+            }
+
+            VCDiffResult result = ReadHeader();
+            if (result == VCDiffResult.EOD)
+            {
+                throw new EndOfStreamException("The delta header must be complete to decompress the source.");
+            }
+
+            if (result != VCDiffResult.SUCCESS || XDelta3Header == null || !XDelta3Header.HasSource)
+            {
+                return;
+            }
+
+            _decompressedSource = ExternalDecompression.DecompressToTemporaryFile(source, XDelta3Header.SourceCompression);
+            if (_decompressedSource != null)
+            {
+                base.source.Dispose();
+                base.source = new ByteStreamReader(_decompressedSource);
+            }
+        }
+
         /// <inheritdoc />
         public override void Dispose()
         {
@@ -38,6 +66,7 @@ namespace VCDiff.Decoders
             {
                 base.delta.Dispose();
                 base.source.Dispose();
+                _decompressedSource?.Dispose();
                 _disposed = true;
             }
 
@@ -67,6 +96,10 @@ namespace VCDiff.Decoders
         public bool IsSDCHFormat { get; private set; }
 
         private byte SecondaryCompressorId { get; set; }
+
+        public byte[]? ApplicationHeader { get; private set; }
+
+        public XDelta3ApplicationHeader? XDelta3Header { get; private set; }
 
         private ICompressor? secondaryCompressor;
 
@@ -178,7 +211,20 @@ namespace VCDiff.Decoders
                 {
                     return VCDiffResult.EOD;
                 }
-                delta.Position += headerLength;
+                var applicationHeader = new byte[headerLength];
+                Span<byte> remaining = applicationHeader;
+                while (!remaining.IsEmpty)
+                {
+                    int read = delta.ReadBytesToSpan(remaining).Length;
+                    if (read == 0)
+                    {
+                        return VCDiffResult.EOD;
+                    }
+                    remaining = remaining.Slice(read);
+                }
+                ApplicationHeader = applicationHeader;
+                XDelta3ApplicationHeader.TryParse(applicationHeader, out var xdelta3Header);
+                XDelta3Header = xdelta3Header;
             }
 
             secondaryCompressor = CreateCompressor(SecondaryCompressorId);
@@ -314,8 +360,7 @@ namespace VCDiff.Decoders
             bytesWritten = 0;
             if (!this.IsInitialized)
             {
-                long headerStart = delta.Position;
-                var initializeResult = Rewind(this.Initialize(), headerStart);
+                var initializeResult = ReadHeader();
                 if (initializeResult != VCDiffResult.SUCCESS || !this.IsInitialized)
                 {
                     decodeAsync = (initializeResult, bytesWritten);
@@ -333,6 +378,17 @@ namespace VCDiff.Decoders
 
             decodeAsync = default;
             return true;
+        }
+
+        public VCDiffResult ReadHeader()
+        {
+            if (IsInitialized)
+            {
+                return VCDiffResult.SUCCESS;
+            }
+
+            long headerStart = delta.Position;
+            return Rewind(Initialize(), headerStart);
         }
 
         private VCDiffResult Rewind(VCDiffResult result, long position)
