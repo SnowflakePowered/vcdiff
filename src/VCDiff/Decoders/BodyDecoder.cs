@@ -18,6 +18,7 @@ namespace VCDiff.Decoders
         private TDeltaBuffer delta;
         private AddressCache addressCache;
         private MemoryStream targetData;
+        private byte[] target;
         private CustomCodeTableDecoder? customTable;
         private readonly bool disableChecksums;
 
@@ -47,7 +48,8 @@ namespace VCDiff.Decoders
             this.outputStream = decodedTarget;
             this.source = source;
             this.delta = delta;
-            this.targetData = Pool.MemoryStreamManager.GetStream(nameof(BodyDecoder<TWindowDecoderByteBuffer, TSourceBuffer, TDeltaBuffer>), (int) w.TargetWindowLength);
+            this.targetData = Pool.MemoryStreamManager.GetStream(nameof(BodyDecoder<TWindowDecoderByteBuffer, TSourceBuffer, TDeltaBuffer>), (int) w.TargetWindowLength, true);
+            this.target = targetData.GetBuffer();
             this.disableChecksums = disableChecksums;
         }
 
@@ -65,7 +67,6 @@ namespace VCDiff.Decoders
             {
                 if (!delta.CanRead)
                 {
-                    targetData.SetLength(0);
                     return VCDiffResult.EOD;
                 }
                 //read in
@@ -102,7 +103,6 @@ namespace VCDiff.Decoders
                                 break;
 
                             case VCDiffInstructionType.ERROR:
-                                targetData.SetLength(0);
                                 return VCDiffResult.ERROR;
                         }
                     }
@@ -142,13 +142,11 @@ namespace VCDiff.Decoders
                             break;
 
                         default:
-                            targetData.SetLength(0);
                             return VCDiffResult.ERROR;
                     }
 
                     if (result == VCDiffResult.ERROR)
                     {
-                        targetData.SetLength(0);
                         return result;
                     }
 
@@ -189,10 +187,8 @@ namespace VCDiff.Decoders
             var result = DecodeInterleaveCore();
             if (result == VCDiffResult.SUCCESS)
             {
-                targetData.Seek(0, SeekOrigin.Begin);
-                targetData.CopyTo(outputStream);
+                outputStream.Write(target, 0, (int)TotalBytesDecoded);
             }
-            targetData.SetLength(0);
             return result;
         }
 
@@ -205,10 +201,8 @@ namespace VCDiff.Decoders
             var result = DecodeInterleaveCore();
             if (result == VCDiffResult.SUCCESS)
             {
-                targetData.Seek(0, SeekOrigin.Begin);
-                await targetData.CopyToAsync(outputStream, token);
+                await outputStream.WriteAsync(target, 0, (int)TotalBytesDecoded, token);
             }
-            targetData.SetLength(0);
             return result;
         }
 
@@ -229,11 +223,9 @@ namespace VCDiff.Decoders
                 switch (instruction)
                 {
                     case VCDiffInstructionType.EOD:
-                        targetData.SetLength(0);
                         return VCDiffResult.EOD;
 
                     case VCDiffInstructionType.ERROR:
-                        targetData.SetLength(0);
                         return VCDiffResult.ERROR;
                 }
 
@@ -252,13 +244,11 @@ namespace VCDiff.Decoders
                         break;
 
                     default:
-                        targetData.SetLength(0);
                         return VCDiffResult.ERROR;
                 }
 
                 if (result != VCDiffResult.SUCCESS)
                 {
-                    targetData.SetLength(0);
                     return result;
                 }
             }
@@ -268,7 +258,7 @@ namespace VCDiff.Decoders
 
         private VCDiffResult Verify()
         {
-            if (TotalBytesDecoded != window.TargetWindowLength || targetData.Length != window.TargetWindowLength)
+            if (TotalBytesDecoded != window.TargetWindowLength)
             {
                 return VCDiffResult.ERROR;
             }
@@ -280,13 +270,13 @@ namespace VCDiff.Decoders
 
             if (window.ChecksumFormat == ChecksumFormat.SDCH)
             {
-                uint adler = Checksum.ComputeGoogleAdler32(targetData.GetBuffer().AsSpan(0, (int)targetData.Length));
+                uint adler = Checksum.ComputeGoogleAdler32(target.AsSpan(0, (int)TotalBytesDecoded));
                 return adler == window.Checksum ? VCDiffResult.SUCCESS : VCDiffResult.ERROR;
             }
 
             if (window.ChecksumFormat == ChecksumFormat.Xdelta3)
             {
-                uint adler = Checksum.ComputeXdelta3Adler32(targetData.GetBuffer().AsSpan(0, (int)targetData.Length));
+                uint adler = Checksum.ComputeXdelta3Adler32(target.AsSpan(0, (int)TotalBytesDecoded));
                 return adler == window.Checksum ? VCDiffResult.SUCCESS : VCDiffResult.ERROR;
             }
 
@@ -307,10 +297,8 @@ namespace VCDiff.Decoders
             var result = this.DecodeCore();
             if (result == VCDiffResult.SUCCESS)
             {
-                targetData.Seek(0, SeekOrigin.Begin);
-                targetData.CopyTo(outputStream);
+                outputStream.Write(target, 0, (int)TotalBytesDecoded);
             }
-            targetData.SetLength(0);
             return result;
         }
 
@@ -323,10 +311,8 @@ namespace VCDiff.Decoders
             var result = this.DecodeCore();
             if (result == VCDiffResult.SUCCESS)
             {
-                targetData.Seek(0, SeekOrigin.Begin);
-                await targetData.CopyToAsync(outputStream, token);
+                await outputStream.WriteAsync(target, 0, (int)TotalBytesDecoded, token);
             }
-            targetData.SetLength(0);
             return result;
         }
 
@@ -349,51 +335,39 @@ namespace VCDiff.Decoders
                 return VCDiffResult.ERROR;
             }
 
-            // Copy all data from source segment
-            if (decodedAddress + size <= window.SourceSegmentLength)
-            {
-                source.Position = decodedAddress + window.SourceSegmentOffset;
-                targetData.Write(source.ReadBytesAsSpan(size));
-                this.TotalBytesDecoded += size;
-                return VCDiffResult.SUCCESS;
-            }
-
-            // Copy some data from target window...
             if (decodedAddress < window.SourceSegmentLength)
             {
-                // ... plus some data from source segment
-                long partialCopySize = window.SourceSegmentLength - decodedAddress;
+                int fromSource = (int)Math.Min(size, window.SourceSegmentLength - decodedAddress);
                 source.Position = decodedAddress + window.SourceSegmentOffset;
-                targetData.Write(source.ReadBytesAsSpan((int)partialCopySize));
-                this.TotalBytesDecoded += partialCopySize;
-                decodedAddress += partialCopySize;
-                size -= (int)partialCopySize;
+                Span<byte> destination = NextBytes(fromSource);
+                while (!destination.IsEmpty)
+                {
+                    int count = source.ReadBytesToSpan(destination).Length;
+                    if (count == 0)
+                    {
+                        return VCDiffResult.ERROR;
+                    }
+                    destination = destination.Slice(count);
+                }
+
+                TotalBytesDecoded += fromSource;
+                size -= fromSource;
+                decodedAddress += fromSource;
             }
 
             decodedAddress -= window.SourceSegmentLength;
-            bool overlap = decodedAddress + size >= this.TotalBytesDecoded;
-            if (overlap)
+            while (size > 0)
             {
-                int availableData = (int)(this.TotalBytesDecoded - decodedAddress);
-                for (int i = 0; i < size; i += availableData)
-                {
-                    int toCopy = (size - i < availableData) ? size - i : availableData;
-                    var tbytesBuf = targetData.GetBuffer().AsSpan((int)decodedAddress + i, toCopy);
-                    //outputStream.Write(tbytesBuf);
-                    targetData.Write(tbytesBuf);
-                    this.TotalBytesDecoded += toCopy;
-                }
+                int count = (int)Math.Min(size, TotalBytesDecoded - decodedAddress);
+                target.AsSpan((int)decodedAddress, count).CopyTo(NextBytes(count));
+                TotalBytesDecoded += count;
+                size -= count;
             }
-            else
-            {
-                var fbytes = targetData.GetBuffer().AsSpan((int)decodedAddress, size);
-                //outputStream.Write(fbytes);
-                targetData.Write(fbytes);
-                this.TotalBytesDecoded += size;
-            }
-            return VCDiffResult.SUCCESS;
 
+            return VCDiffResult.SUCCESS;
         }
+
+        private Span<byte> NextBytes(int size) => target.AsSpan((int)TotalBytesDecoded, size);
 
         private VCDiffResult DecodeRun(int size, ByteBuffer addRun)
         {
@@ -412,13 +386,7 @@ namespace VCDiff.Decoders
                 return VCDiffResult.EOD;
             }
 
-            byte b = addRun.ReadByte();
-
-            for (int i = 0; i < size; ++i)
-            {
-                //outputStream.Write(b);
-                targetData.WriteByte(b);
-            }
+            NextBytes(size).Fill(addRun.ReadByte());
 
             TotalBytesDecoded += size;
 
@@ -442,7 +410,7 @@ namespace VCDiff.Decoders
                 return VCDiffResult.EOD;
             }
             
-            targetData.Write(addRun.ReadBytesAsSpan(size));
+            addRun.ReadBytesAsSpan(size).CopyTo(NextBytes(size));
             TotalBytesDecoded += size;
             return VCDiffResult.SUCCESS;
         }
