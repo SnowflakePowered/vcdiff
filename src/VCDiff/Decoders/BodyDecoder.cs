@@ -249,6 +249,12 @@ namespace VCDiff.Decoders
                         targetData.SetLength(0);
                         return VCDiffResult.ERROR;
                 }
+
+                if (result != VCDiffResult.SUCCESS)
+                {
+                    targetData.SetLength(0);
+                    return result;
+                }
             }
 
             if (window.ChecksumFormat == ChecksumFormat.SDCH)
