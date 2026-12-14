@@ -68,6 +68,8 @@ namespace VCDiff.Decoders
 
         private byte SecondaryCompressorId { get; set; }
 
+        private ICompressor? secondaryCompressor;
+
         /// <summary>
         /// If the decoder has been initialized.
         /// </summary>
@@ -168,11 +170,12 @@ namespace VCDiff.Decoders
                 if (!delta.CanRead) return VCDiffResult.EOD;
                 
                 int headerLength = VarIntBE.ParseInt32(delta);
-                // skip the app header
-                delta.ReadBytesAsSpan(headerLength);
+                if (headerLength < 0) return (VCDiffResult)headerLength;
+                if (headerLength > delta.Length - delta.Position) return VCDiffResult.EOD;
+                delta.Position += headerLength;
             }
 
-
+            secondaryCompressor = CreateCompressor(SecondaryCompressorId);
             this.IsSDCHFormat = version == 'S';
 
             this.IsInitialized = true;
@@ -190,58 +193,47 @@ namespace VCDiff.Decoders
             if (!Decode_Init(out bytesWritten, out var result, out var decodeAsync))
                 return result;
 
-            var secondaryCompressor = SecondaryCompressorId != 0 ? CreateCompressor(SecondaryCompressorId): null;
-            try
+            while (delta.CanRead)
             {
-                while (delta.CanRead)
+                //delta is streamed in order aka not random access
+                using var w = new WindowDecoder<TDeltaBuffer>(source.Length, delta, secondaryCompressor, maxTargetFileSize);
+
+                if (!w.Decode(this.IsSDCHFormat, this.SecondaryCompressorId))
                 {
-                    //delta is streamed in order aka not random access
-                    using var w = new WindowDecoder<TDeltaBuffer>(source.Length, delta, secondaryCompressor, maxTargetFileSize);
-
-                    if (!w.Decode(this.IsSDCHFormat, this.SecondaryCompressorId))
-                    {
-                        return (VCDiffResult)w.Result;
-                    }
-
-                    using var body = new BodyDecoder<TDeltaBuffer, TSourceBuffer, TDeltaBuffer>(w, source, delta, outputStream, disableChecksums: disableChecksums);
-                    if (this.IsSDCHFormat && w.AddRunLength == 0 && w.AddressesForCopyLength == 0 && w.InstructionAndSizesLength > 0)
-                    {
-                        //interleaved
-                        //decodedinterleave actually has an internal loop for waiting and streaming the incoming rest of the interleaved window
-                        result = body.DecodeInterleave();
-
-                        if (result != VCDiffResult.SUCCESS && result != VCDiffResult.EOD)
-                            return result;
-
-                        bytesWritten += body.TotalBytesDecoded;
-                    }
-                    //technically add could be 0 if it is all copy instructions
-                    //so do an or check on those two
-                    else if (!this.IsSDCHFormat ||
-                             (this.IsSDCHFormat && (w.AddRunLength > 0 || w.AddressesForCopyLength > 0) &&
-                              w.InstructionAndSizesLength > 0))
-                    {
-                        //not interleaved
-                        //expects the full window to be available
-                        //in the stream
-                        result = body.Decode();
-                        if (result != VCDiffResult.SUCCESS)
-                            return result;
-
-                        bytesWritten += body.TotalBytesDecoded;
-                    }
-                    else
-                    {
-                        //invalid file
-                        return VCDiffResult.ERROR;
-                    }
+                    return (VCDiffResult)w.Result;
                 }
-            }
-            finally
-            {
-                if (secondaryCompressor is IDisposable secondaryCompressorDisposable)
+
+                using var body = new BodyDecoder<TDeltaBuffer, TSourceBuffer, TDeltaBuffer>(w, source, delta, outputStream, disableChecksums: disableChecksums);
+                if (this.IsSDCHFormat && w.AddRunLength == 0 && w.AddressesForCopyLength == 0 && w.InstructionAndSizesLength > 0)
                 {
-                    secondaryCompressorDisposable.Dispose();
+                    //interleaved
+                    //decodedinterleave actually has an internal loop for waiting and streaming the incoming rest of the interleaved window
+                    result = body.DecodeInterleave();
+
+                    if (result != VCDiffResult.SUCCESS && result != VCDiffResult.EOD)
+                        return result;
+
+                    bytesWritten += body.TotalBytesDecoded;
+                }
+                //technically add could be 0 if it is all copy instructions
+                //so do an or check on those two
+                else if (!this.IsSDCHFormat ||
+                         (this.IsSDCHFormat && (w.AddRunLength > 0 || w.AddressesForCopyLength > 0) &&
+                          w.InstructionAndSizesLength > 0))
+                {
+                    //not interleaved
+                    //expects the full window to be available
+                    //in the stream
+                    result = body.Decode();
+                    if (result != VCDiffResult.SUCCESS)
+                        return result;
+
+                    bytesWritten += body.TotalBytesDecoded;
+                }
+                else
+                {
+                    //invalid file
+                    return VCDiffResult.ERROR;
                 }
             }
 
@@ -260,60 +252,49 @@ namespace VCDiff.Decoders
             if (!Decode_Init(out var bytesWritten, out var result, out var decodeAsync)) 
                 return decodeAsync;
 
-            var secondaryCompressor = SecondaryCompressorId != 0 ? CreateCompressor(SecondaryCompressorId) : null;
-            try
+            while (delta.CanRead)
             {
-                while (delta.CanRead)
+                //delta is streamed in order aka not random access
+                using var w = new WindowDecoder<TDeltaBuffer>(source.Length, delta, secondaryCompressor, maxTargetFileSize);
+
+                if (w.Decode(this.IsSDCHFormat, this.SecondaryCompressorId))
                 {
-                    //delta is streamed in order aka not random access
-                    using var w = new WindowDecoder<TDeltaBuffer>(source.Length, delta, secondaryCompressor, maxTargetFileSize);
-
-                    if (w.Decode(this.IsSDCHFormat, this.SecondaryCompressorId))
+                    using var body = new BodyDecoder<TDeltaBuffer, TSourceBuffer, TDeltaBuffer>(w, source, delta, outputStream, disableChecksums: disableChecksums);
+                    if (this.IsSDCHFormat && w.AddRunLength == 0 && w.AddressesForCopyLength == 0 && w.InstructionAndSizesLength > 0)
                     {
-                        using var body = new BodyDecoder<TDeltaBuffer, TSourceBuffer, TDeltaBuffer>(w, source, delta, outputStream, disableChecksums: disableChecksums);
-                        if (this.IsSDCHFormat && w.AddRunLength == 0 && w.AddressesForCopyLength == 0 && w.InstructionAndSizesLength > 0)
-                        {
-                            //interleaved
-                            //decodedinterleave actually has an internal loop for waiting and streaming the incoming rest of the interleaved window
-                            result = await body.DecodeInterleaveAsync();
+                        //interleaved
+                        //decodedinterleave actually has an internal loop for waiting and streaming the incoming rest of the interleaved window
+                        result = await body.DecodeInterleaveAsync();
 
-                            if (result != VCDiffResult.SUCCESS && result != VCDiffResult.EOD)
-                                return (result, bytesWritten);
+                        if (result != VCDiffResult.SUCCESS && result != VCDiffResult.EOD)
+                            return (result, bytesWritten);
 
-                            bytesWritten += body.TotalBytesDecoded;
-                        }
-                        //technically add could be 0 if it is all copy instructions
-                        //so do an or check on those two
-                        else if (!this.IsSDCHFormat || (this.IsSDCHFormat && (w.AddRunLength > 0 || w.AddressesForCopyLength > 0) &&
-                                                        w.InstructionAndSizesLength > 0))
-                        {
-                            //not interleaved
-                            //expects the full window to be available
-                            //in the stream
-                            result = await body.DecodeAsync();
+                        bytesWritten += body.TotalBytesDecoded;
+                    }
+                    //technically add could be 0 if it is all copy instructions
+                    //so do an or check on those two
+                    else if (!this.IsSDCHFormat || (this.IsSDCHFormat && (w.AddRunLength > 0 || w.AddressesForCopyLength > 0) &&
+                                                    w.InstructionAndSizesLength > 0))
+                    {
+                        //not interleaved
+                        //expects the full window to be available
+                        //in the stream
+                        result = await body.DecodeAsync();
 
-                            if (result != VCDiffResult.SUCCESS)
-                                return (result, bytesWritten);
+                        if (result != VCDiffResult.SUCCESS)
+                            return (result, bytesWritten);
 
-                            bytesWritten += body.TotalBytesDecoded;
-                        }
-                        else
-                        {
-                            //invalid file
-                            return (VCDiffResult.ERROR, bytesWritten);
-                        }
+                        bytesWritten += body.TotalBytesDecoded;
                     }
                     else
                     {
-                        return ((VCDiffResult)w.Result, bytesWritten);
+                        //invalid file
+                        return (VCDiffResult.ERROR, bytesWritten);
                     }
                 }
-            }
-            finally
-            {
-                if (secondaryCompressor is IDisposable secondaryCompressorDisposable)
+                else
                 {
-                    secondaryCompressorDisposable.Dispose();
+                    return ((VCDiffResult)w.Result, bytesWritten);
                 }
             }
 
@@ -360,6 +341,10 @@ namespace VCDiff.Decoders
         /// <summary>
         /// Disposes the decoder
         /// </summary>
-        public virtual void Dispose() { }
+        public virtual void Dispose()
+        {
+            (secondaryCompressor as IDisposable)?.Dispose();
+            secondaryCompressor = null;
+        }
     }
 }

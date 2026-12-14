@@ -84,7 +84,7 @@ namespace VCDiff.Decoders
             this.dictionarySize = dictionarySize;
             this.buffer = buffer;
             this.secondaryCompressor = secondaryCompressor;
-            chunk = new ParseableChunk(buffer.Position, buffer.Length);
+            chunk = new ParseableChunk(buffer.Position, buffer.Length - buffer.Position);
 
             if (maxWindowSize < 0)
             {
@@ -138,12 +138,21 @@ namespace VCDiff.Decoders
                 return true;
             }
 
+            if (addRunLength + instructionAndSizesLength + addressForCopyLength > buffer.Length - buffer.Position)
+            {
+                returnCode = (int)VCDiffResult.EOD;
+                return false;
+            }
+
             // Note: Copied required here due to caching behaviour.
             if (buffer.CanRead)
             {
                 AddRunData = new PinnedArrayRental((int)addRunLength);
                 Debug.Assert(addRunLength <= int.MaxValue);
-                buffer.ReadBytesToSpan(AddRunData.AsSpan());
+                if (!ReadSection(AddRunData.AsSpan()))
+                {
+                    return false;
+                }
                 if (AddRunCompressed && secondaryCompressorId != 0)
                 {
                     if (secondaryCompressor == null)
@@ -158,7 +167,10 @@ namespace VCDiff.Decoders
             {
                 InstructionsAndSizesData = new PinnedArrayRental((int)instructionAndSizesLength);
                 Debug.Assert(instructionAndSizesLength <= int.MaxValue);
-                buffer.ReadBytesToSpan(InstructionsAndSizesData.AsSpan());
+                if (!ReadSection(InstructionsAndSizesData.AsSpan()))
+                {
+                    return false;
+                }
                 if (instructionsAndSizesCompressed && secondaryCompressorId != 0)
                 {
                     if (secondaryCompressor == null)
@@ -173,7 +185,10 @@ namespace VCDiff.Decoders
             {
                 AddressesForCopyData = new PinnedArrayRental((int)addressForCopyLength);
                 Debug.Assert(addressForCopyLength <= int.MaxValue);
-                buffer.ReadBytesToSpan(AddressesForCopyData.AsSpan());
+                if (!ReadSection(AddressesForCopyData.AsSpan()))
+                {
+                    return false;
+                }
                 if (addressForCopyCompressed && secondaryCompressorId != 0)
                 {
                     if (secondaryCompressor == null)
@@ -185,6 +200,21 @@ namespace VCDiff.Decoders
                 }
             }
 
+            return true;
+        }
+
+        private bool ReadSection(Span<byte> destination)
+        {
+            while (!destination.IsEmpty)
+            {
+                int count = buffer.ReadBytesToSpan(destination).Length;
+                if (count == 0)
+                {
+                    returnCode = (int)VCDiffResult.EOD;
+                    return false;
+                }
+                destination = destination.Slice(count);
+            }
             return true;
         }
 
@@ -386,12 +416,14 @@ namespace VCDiff.Decoders
                     winIndicator = 0;
                     sourceSegmentPosition = 0;
                     sourceSegmentLength = 0;
+                    returnCode = (int)VCDiffResult.ERROR;
                     return false;
             }
 
             winIndicator = 0;
             sourceSegmentPosition = 0;
             sourceSegmentLength = 0;
+            returnCode = (int)VCDiffResult.ERROR;
             return false;
         }
 
