@@ -90,8 +90,7 @@ namespace VCDiff.Encoders
                 Vector256<int> c_v = Avx.LoadVector256(&kMultFactorsPtr[j - 7]);
                 c_v = Avx2.PermuteVar8x32(c_v, v_shuf);
 
-                Vector128<byte> q_v = Sse2.LoadVector128(buf + i);
-                Vector256<int> s_v = Avx2.ConvertToVector256Int32(q_v);
+                Vector256<int> s_v = Avx2.ConvertToVector256Int32(buf + i);
 
                 v_ps = Avx2.Add(v_ps, Avx2.MultiplyLow(c_v, s_v));
             }
@@ -123,15 +122,14 @@ namespace VCDiff.Encoders
             {
                 Vector128<int> c_v = Sse2.LoadVector128(&kMultFactorsPtr[j - 3]);
                 c_v = Sse2.Shuffle(c_v, SO123);
-                Vector128<byte> q_v = Sse2.LoadVector128(buf + i);
-
                 Vector128<int> s_v;
                 if (useSse4)
                 {
-                    s_v = Sse41.ConvertToVector128Int32(q_v);
+                    s_v = Sse41.ConvertToVector128Int32(buf + i);
                 }
                 else
                 {
+                    Vector128<byte> q_v = Sse2.ConvertScalarToVector128Int32(Unsafe.ReadUnaligned<int>(buf + i)).AsByte();
                     q_v = Sse2.UnpackLow(q_v, q_v);
                     s_v = Sse2.ShiftRightLogical(Sse2.UnpackLow(q_v.AsUInt16(), q_v.AsUInt16()).AsInt32(), 24);
                 }

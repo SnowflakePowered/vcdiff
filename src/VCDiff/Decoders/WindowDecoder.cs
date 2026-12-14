@@ -84,7 +84,7 @@ namespace VCDiff.Decoders
             this.dictionarySize = dictionarySize;
             this.buffer = buffer;
             this.secondaryCompressor = secondaryCompressor;
-            chunk = new ParseableChunk(buffer.Position, buffer.Length);
+            chunk = new ParseableChunk(buffer.Position, buffer.Length - buffer.Position);
 
             if (maxWindowSize < 0)
             {
@@ -138,12 +138,21 @@ namespace VCDiff.Decoders
                 return true;
             }
 
+            if (addRunLength + instructionAndSizesLength + addressForCopyLength > buffer.Length - buffer.Position)
+            {
+                returnCode = (int)VCDiffResult.EOD;
+                return false;
+            }
+
             // Note: Copied required here due to caching behaviour.
             if (buffer.CanRead)
             {
                 AddRunData = new PinnedArrayRental((int)addRunLength);
                 Debug.Assert(addRunLength <= int.MaxValue);
-                buffer.ReadBytesToSpan(AddRunData.AsSpan());
+                if (!ReadSection(AddRunData.AsSpan()))
+                {
+                    return false;
+                }
                 if (AddRunCompressed && secondaryCompressorId != 0)
                 {
                     if (secondaryCompressor == null)
@@ -158,7 +167,10 @@ namespace VCDiff.Decoders
             {
                 InstructionsAndSizesData = new PinnedArrayRental((int)instructionAndSizesLength);
                 Debug.Assert(instructionAndSizesLength <= int.MaxValue);
-                buffer.ReadBytesToSpan(InstructionsAndSizesData.AsSpan());
+                if (!ReadSection(InstructionsAndSizesData.AsSpan()))
+                {
+                    return false;
+                }
                 if (instructionsAndSizesCompressed && secondaryCompressorId != 0)
                 {
                     if (secondaryCompressor == null)
@@ -173,7 +185,10 @@ namespace VCDiff.Decoders
             {
                 AddressesForCopyData = new PinnedArrayRental((int)addressForCopyLength);
                 Debug.Assert(addressForCopyLength <= int.MaxValue);
-                buffer.ReadBytesToSpan(AddressesForCopyData.AsSpan());
+                if (!ReadSection(AddressesForCopyData.AsSpan()))
+                {
+                    return false;
+                }
                 if (addressForCopyCompressed && secondaryCompressorId != 0)
                 {
                     if (secondaryCompressor == null)
@@ -185,6 +200,21 @@ namespace VCDiff.Decoders
                 }
             }
 
+            return true;
+        }
+
+        private bool ReadSection(Span<byte> destination)
+        {
+            while (!destination.IsEmpty)
+            {
+                int count = buffer.ReadBytesToSpan(destination).Length;
+                if (count == 0)
+                {
+                    returnCode = (int)VCDiffResult.EOD;
+                    return false;
+                }
+                destination = destination.Slice(count);
+            }
             return true;
         }
 
@@ -224,10 +254,44 @@ namespace VCDiff.Decoders
             switch (parsed)
             {
                 case (int)VCDiffResult.ERROR:
+                    returnCode = (int)VCDiffResult.ERROR;
                     value = 0;
                     return false;
 
                 case (int)VCDiffResult.EOD:
+                    returnCode = (int)VCDiffResult.EOD;
+                    value = 0;
+                    return false;
+            }
+            chunk.Position = buffer.Position;
+            value = parsed;
+            return true;
+        }
+
+        private bool ParseInt64(out long value)
+        {
+            if ((int)VCDiffResult.SUCCESS != returnCode)
+            {
+                value = 0;
+                return false;
+            }
+            if (chunk.IsEmpty)
+            {
+                value = 0;
+                returnCode = (int)VCDiffResult.EOD;
+                return false;
+            }
+
+            long parsed = VarIntBE.ParseInt64(buffer);
+            switch (parsed)
+            {
+                case (int)VCDiffResult.ERROR:
+                    returnCode = (int)VCDiffResult.ERROR;
+                    value = 0;
+                    return false;
+
+                case (int)VCDiffResult.EOD:
+                    returnCode = (int)VCDiffResult.EOD;
                     value = 0;
                     return false;
             }
@@ -254,10 +318,12 @@ namespace VCDiff.Decoders
             switch (parsed)
             {
                 case (int)VCDiffResult.ERROR:
+                    returnCode = (int)VCDiffResult.ERROR;
                     value = 0;
                     return false;
 
                 case (int)VCDiffResult.EOD:
+                    returnCode = (int)VCDiffResult.EOD;
                     value = 0;
                     return false;
             }
@@ -274,13 +340,12 @@ namespace VCDiff.Decoders
 
         private bool ParseSourceSegmentLengthAndPosition(long from, out long sourceLength, out long sourcePosition)
         {
-            if (!ParseInt32(out int outLength))
+            if (!ParseInt64(out sourceLength))
             {
                 sourceLength = 0;
                 sourcePosition = 0;
                 return false;
             }
-            sourceLength = outLength;
             if (sourceLength > from)
             {
                 returnCode = (int)VCDiffResult.ERROR;
@@ -288,13 +353,12 @@ namespace VCDiff.Decoders
                 sourcePosition = 0;
                 return false;
             }
-            if (!ParseInt32(out int outPos))
+            if (!ParseInt64(out sourcePosition))
             {
                 sourcePosition = 0;
                 sourceLength = 0;
                 return false;
             }
-            sourcePosition = outPos;
             if (sourcePosition > from)
             {
                 returnCode = (int)VCDiffResult.ERROR;
@@ -352,12 +416,14 @@ namespace VCDiff.Decoders
                     winIndicator = 0;
                     sourceSegmentPosition = 0;
                     sourceSegmentLength = 0;
+                    returnCode = (int)VCDiffResult.ERROR;
                     return false;
             }
 
             winIndicator = 0;
             sourceSegmentPosition = 0;
             sourceSegmentLength = 0;
+            returnCode = (int)VCDiffResult.ERROR;
             return false;
         }
 
@@ -371,7 +437,7 @@ namespace VCDiff.Decoders
             deltaEncodingLength = deltaLength;
 
             deltaEncodingStart = chunk.ParsedSize;
-            if (!ParseInt32(out int outTargetLength))
+            if (!ParseInt64(out long outTargetLength))
             {
                 targetWindowLength = 0;
                 return false;

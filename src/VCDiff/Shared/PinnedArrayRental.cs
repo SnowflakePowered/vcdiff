@@ -40,7 +40,7 @@ namespace VCDiff.Shared
         public PinnedArrayRental(int numBytes)
         {
             NumBytes = numBytes;
-            Data = ArrayPool<byte>.Shared.Rent(NumBytes);
+            Data = Pool.Bytes.Rent(NumBytes);
             Debug.Assert(Data.Length >= numBytes);
             _pin = GCHandle.Alloc(Data, GCHandleType.Pinned);
         }
@@ -50,7 +50,7 @@ namespace VCDiff.Shared
             if (Data != null)
             {
                 _pin.Free();
-                ArrayPool<byte>.Shared.Return(Data, false);
+                Pool.Bytes.Return(Data, false);
                 Data = null;
             }
         }

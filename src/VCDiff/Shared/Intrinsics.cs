@@ -40,10 +40,10 @@ namespace VCDiff.Shared
 #endif
         }
 
-        public static unsafe void FillArrayVectorized(long* first, int numValues, long value)
+        public static unsafe void FillArrayVectorized(long* first, long numValues, long value)
         {
 #if NETCOREAPP3_1 || NET5_0 || NET5_0_OR_GREATER
-            long bytesLeft = (long)((long)numValues * sizeof(long));
+            long bytesLeft = numValues * sizeof(long);
             if (bytesLeft >= MaxRegisterSize)
             {
                 // Note: This can be 0 cost in .NET 5 when paired with pinned GC.AllocateUnitializedArray.
@@ -53,19 +53,25 @@ namespace VCDiff.Shared
                     Sse2FillArray(first, value, ref bytesLeft);
                     
                 // Fill rest of array.
-                var elementsLeft = (int)(bytesLeft / sizeof(long));
-                for (int x = numValues - elementsLeft; x < numValues; x++)
+                var elementsLeft = bytesLeft / sizeof(long);
+                for (long x = numValues - elementsLeft; x < numValues; x++)
                     first[x] = value;
             }
             else
             {
                 // Copy remaining elements.
-                for (int x = 0; x < numValues; x++)
+                for (long x = 0; x < numValues; x++)
                     first[x] = value;
             }
 #else
             // Accelerate via loop unrolled solution.
-            new Span<long>((void*)first, numValues).Fill(value);
+            while (numValues > 0)
+            {
+                int count = (int)Math.Min(numValues, int.MaxValue);
+                new Span<long>((void*)first, count).Fill(value);
+                first += count;
+                numValues -= count;
+            }
 #endif
         }
 

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using VCDiff.Includes;
@@ -19,6 +20,9 @@ namespace VCDiff.Encoders
         private RollingHash hasher;
         private int bufferSize;
 
+        private const int MaxWindowSize = 1 << 30;
+        private const int SourceReadChunkSize = 16 << 20;
+
         private static readonly byte[] MagicBytes = { 0xD6, 0xC3, 0xC4, 0x00, 0x00 };
         private static readonly byte[] MagicBytesExtended = { 0xD6, 0xC3, 0xC4, (byte)'S', 0x00 };
         private int blockSize;
@@ -26,6 +30,8 @@ namespace VCDiff.Encoders
         private bool disposeRollingHash = false;
 
         private NativeAllocation<byte> _nativeAllocation;
+        private MemoryMappedFile? _sourceMap;
+        private MemoryMappedViewAccessor? _sourceView;
 
         /// <summary>
         /// Creates a new VCDIFF Encoder. The input streams will not be closed once this object is disposed.
@@ -53,19 +59,46 @@ namespace VCDiff.Encoders
         /// <exception cref="ArgumentException">If an invalid blockSize or chunkSize is used..</exception>
         public unsafe VcEncoder(Stream source, Stream target, Stream outputStream, int maxBufferSize = 1, int blockSize = 16, int chunkSize = 0, RollingHash? rollingHash = null)
         {
+            if (source is FileStream fileSource && fileSource.Length > 0 && fileSource.Position == 0)
+            {
+                this.oldData = MapSource(fileSource);
+            }
+            else
+            {
+                this.oldData = ReadSource(source);
+            }
+
+            InitializeEncoder(target, outputStream, maxBufferSize, blockSize, chunkSize, rollingHash);
+        }
+
+        private unsafe ByteBuffer MapSource(FileStream source)
+        {
+            long length = source.Length;
+            _sourceMap = MemoryMappedFile.CreateFromFile(source, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, true);
+            _sourceView = _sourceMap.CreateViewAccessor(0, length, MemoryMappedFileAccess.Read);
+            byte* pointer = null;
+            _sourceView.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
+            return new ByteBuffer(pointer + _sourceView.PointerOffset, length);
+        }
+
+        private ByteBuffer ReadSource(Stream source)
+        {
             _nativeAllocation = new NativeAllocation<byte>(source.Length);
             long remaining = source.Length;
             long position = 0;
             while (remaining > 0)
             {
-                int chunk = (int)Math.Min(remaining, int.MaxValue);
-                source.Read(_nativeAllocation.AsSpan(position, chunk));
-                position += chunk;
-                remaining -= chunk;
+                int chunk = (int)Math.Min(remaining, SourceReadChunkSize);
+                int read = source.Read(_nativeAllocation.AsSpan(position, chunk));
+                if (read <= 0)
+                {
+                    _nativeAllocation.Dispose();
+                    throw new EndOfStreamException();
+                }
+                position += read;
+                remaining -= read;
             }
-            this.oldData = new ByteBuffer(_nativeAllocation);
-
-            InitializeEncoder(target, outputStream, maxBufferSize, blockSize, chunkSize, rollingHash);
+            return new ByteBuffer(_nativeAllocation);
         }
 
         /// <summary>
@@ -103,9 +136,8 @@ namespace VCDiff.Encoders
             if (maxBufferSize <= 0)
                 maxBufferSize = 1;
 
-            this.bufferSize = maxBufferSize * 1024 * 1024;
-            if (target.Length <= maxBufferSize)
-                this.bufferSize = (int) target.Length;
+            long requestedBufferSize = Math.Min((long)maxBufferSize * 1024 * 1024, MaxWindowSize);
+            this.bufferSize = (int)Math.Min(requestedBufferSize, target.Length);
 
             this.blockSize = blockSize;
             this.chunkSize = chunkSize < 2 ? this.blockSize * 2 : chunkSize;
@@ -242,11 +274,17 @@ namespace VCDiff.Encoders
 
         private void Encode_Setup(bool interleaved, ChecksumFormat checksumFormat, out ChunkEncoder chunkEncoder, out Memory<byte> buf)
         {
-            var dictionary = new BlockHash(oldData!, 0, hasher, blockSize);
-            dictionary.AddAllBlocks();
-            oldData!.Position = 0;
-
-            chunkEncoder = new ChunkEncoder(dictionary, oldData, hasher, checksumFormat, interleaved, chunkSize);
+            if (WordHashMatcher.Supports(blockSize))
+            {
+                chunkEncoder = new ChunkEncoder(WordHashMatcher.Create(oldData!, blockSize), blockSize, oldData!, hasher, checksumFormat, interleaved, chunkSize);
+            }
+            else
+            {
+                var dictionary = new BlockHash(oldData!, 0, hasher, blockSize);
+                dictionary.AddAllBlocks();
+                oldData!.Position = 0;
+                chunkEncoder = new ChunkEncoder(dictionary, oldData, hasher, checksumFormat, interleaved, chunkSize);
+            }
             buf = new Memory<byte>(new byte[bufferSize]);
         }
 
@@ -256,6 +294,14 @@ namespace VCDiff.Encoders
         public void Dispose()
         {
             _nativeAllocation.Dispose();
+            if (_sourceView != null)
+            {
+                _sourceView.SafeMemoryMappedViewHandle.ReleasePointer();
+                _sourceView.Dispose();
+                _sourceView = null;
+            }
+            _sourceMap?.Dispose();
+            _sourceMap = null;
             targetData?.Dispose();
             if (this.disposeRollingHash)
                 this.hasher.Dispose();

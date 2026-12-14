@@ -72,9 +72,9 @@ namespace VCDiff.Encoders
 
         private unsafe void SetTablesToInvalid()
         {
-            Intrinsics.FillArrayVectorized(lastBlockTable.Pointer, (int)lastBlockTable.NumItems, -1);
-            Intrinsics.FillArrayVectorized(nextBlockTable.Pointer, (int)nextBlockTable.NumItems, -1);
-            Intrinsics.FillArrayVectorized(hashTable.Pointer, (int)hashTable.NumItems, -1);
+            Intrinsics.FillArrayVectorized(lastBlockTable.Pointer, lastBlockTable.NumItems, -1);
+            Intrinsics.FillArrayVectorized(nextBlockTable.Pointer, nextBlockTable.NumItems, -1);
+            Intrinsics.FillArrayVectorized(hashTable.Pointer, hashTable.NumItems, -1);
         }
 
         private long CalcTableSize()
@@ -257,7 +257,7 @@ namespace VCDiff.Encoders
         private unsafe bool BlockContentsMatch(long block1, long tOffset, byte *sourcePtr, byte *targetPtr, ByteBuffer target)
         {
             int lengthToExamine = blockSize;
-            int sOffset = (int)(block1 * blockSize);
+            long sOffset = block1 * blockSize;
             long sLen = source.Length;
             long tLen = target.Length;
             byte* sPtr = sourcePtr;
@@ -306,15 +306,12 @@ namespace VCDiff.Encoders
             int vectorSize = Vector<byte>.Count;
             if (lengthToExamine >= vectorSize)
             {
-                var sBuf = source.AsSpan();
-                var tBuf = target.AsSpan();
-                
                 if (sOffset >= vectorSize && tOffset >= vectorSize)
                 {
                     while (lengthToExamine >= vectorSize)
                     {
-                        Vector<byte> lv = new Vector<byte>(sBuf.Slice(sOffset));
-                        Vector<byte> rv = new Vector<byte>(tBuf.Slice((int)tOffset));
+                        Vector<byte> lv = Unsafe.ReadUnaligned<Vector<byte>>(sPtr + sOffset);
+                        Vector<byte> rv = Unsafe.ReadUnaligned<Vector<byte>>(tPtr + tOffset);
                         if (!Vector.EqualsAll(lv, rv))
                             return false;
 
@@ -486,17 +483,14 @@ namespace VCDiff.Encoders
             byte* tPtr = targetPtr;
             byte* sPtr = sourcePtr;
 
-            int vectorSize = Vector<byte>.Count;
-            var tBuf = target.AsSpan();
-            var sBuf = source.AsSpan();
-
 #if NETCOREAPP3_1 || NET5_0 || NET5_0_OR_GREATER || NETSTANDARD2_1_OR_GREATER
+            int vectorSize = Vector<byte>.Count;
             while (sindex >= vectorSize && tindex >= vectorSize && bytesFound <= maxBytes - vectorSize)
             {
                 tindex -= vectorSize;
                 sindex -= vectorSize;
-                var lv = new Vector<byte>(sBuf.Slice((int)sindex));
-                var rv = new Vector<byte>(tBuf.Slice((int)tindex));
+                var lv = Unsafe.ReadUnaligned<Vector<byte>>(sPtr + sindex);
+                var rv = Unsafe.ReadUnaligned<Vector<byte>>(tPtr + tindex);
                 if (!Vector.EqualsAll(lv, rv))
                 {
                     tindex += vectorSize;
@@ -629,15 +623,13 @@ namespace VCDiff.Encoders
 
 #if NETCOREAPP3_1 || NET5_0 || NET5_0_OR_GREATER || NETSTANDARD2_1_OR_GREATER
             int vectorSize = Vector<byte>.Count;
-            var tBuf = target.AsSpan();
-            var sBuf = source.AsSpan();
 
             while ((srcLength - sindex) >= vectorSize 
                    && (trgLength - tindex) >= vectorSize
                    && bytesFound <= maxBytes - vectorSize)
             {
-                var lv = new Vector<byte>(sBuf.Slice((int)sindex));
-                var rv = new Vector<byte>(tBuf.Slice((int)tindex));
+                var lv = Unsafe.ReadUnaligned<Vector<byte>>(sPtr + sindex);
+                var rv = Unsafe.ReadUnaligned<Vector<byte>>(tPtr + tindex);
                 if (!Vector.EqualsAll(lv, rv))
                     break;
 

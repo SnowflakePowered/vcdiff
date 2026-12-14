@@ -71,7 +71,7 @@ namespace VCDiff.Compressors
         }
         public void Dispose()
         {
-            addressesCompressedBuffer?.Dispose();
+            addRunCompressedBuffer?.Dispose();
             instructionsCompressedBuffer?.Dispose();
             addressesCompressedBuffer?.Dispose();
             addRunDecompressor?.Dispose();

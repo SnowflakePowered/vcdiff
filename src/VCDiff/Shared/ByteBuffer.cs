@@ -66,6 +66,12 @@ namespace VCDiff.Shared
             CreateFromPointer(bytes, length);
         }
 
+        public unsafe ByteBuffer(byte* bytes, long length)
+        {
+            offset = 0;
+            CreateFromPointer(bytes, length);
+        }
+
         private unsafe void CreateFromPointer(byte* pointer, long length)
         {
             this.bytePtr = pointer;
@@ -74,10 +80,10 @@ namespace VCDiff.Shared
 
 #if NET5_0 || NET5_0_OR_GREATER || NETCOREAPP3_1 || NETSTANDARD2_1_OR_GREATER
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public unsafe Span<byte> AsSpan() => MemoryMarshal.CreateSpan(ref Unsafe.AsRef<byte>(bytePtr), (int)length);
+        public unsafe Span<byte> AsSpan() => MemoryMarshal.CreateSpan(ref Unsafe.AsRef<byte>(bytePtr), checked((int)length));
 #else
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public unsafe Span<byte> AsSpan() => new Span<byte>(bytePtr, (int)length);
+        public unsafe Span<byte> AsSpan() => new Span<byte>(bytePtr, checked((int)length));
 #endif
 
         /// <summary>

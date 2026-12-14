@@ -18,9 +18,9 @@ namespace VCDiff.Shared
         
         public const byte FirstNear = (byte)VCDiffModes.FIRST;
 
-        public byte FirstSame => (byte)(VCDiffModes.FIRST + nearSize);
+        public int FirstSame => FirstNear + nearSize;
 
-        public byte Last => (byte)(FirstSame + sameSize - 1);
+        public int Last => FirstSame + sameSize - 1;
 
         public static byte DefaultLast => (byte)(VCDiffModes.FIRST + DefaultNearCacheSize + DefaultSameCacheSize - 1);
 
@@ -195,14 +195,14 @@ namespace VCDiff.Shared
             }
             else
             {
-                int encoded = VarIntBE.ParseInt32(sin);
+                long encoded = VarIntBE.ParseInt64(sin);
 
                 switch (encoded)
                 {
-                    case (int)VCDiffResult.ERROR:
+                    case (long)VCDiffResult.ERROR:
                         return encoded;
 
-                    case (int)VCDiffResult.EOD:
+                    case (long)VCDiffResult.EOD:
                         sin.Position = start;
                         return encoded;
                 }
