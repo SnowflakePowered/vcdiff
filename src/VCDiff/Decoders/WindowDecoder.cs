@@ -224,10 +224,12 @@ namespace VCDiff.Decoders
             switch (parsed)
             {
                 case (int)VCDiffResult.ERROR:
+                    returnCode = (int)VCDiffResult.ERROR;
                     value = 0;
                     return false;
 
                 case (int)VCDiffResult.EOD:
+                    returnCode = (int)VCDiffResult.EOD;
                     value = 0;
                     return false;
             }
@@ -254,10 +256,12 @@ namespace VCDiff.Decoders
             switch (parsed)
             {
                 case (int)VCDiffResult.ERROR:
+                    returnCode = (int)VCDiffResult.ERROR;
                     value = 0;
                     return false;
 
                 case (int)VCDiffResult.EOD:
+                    returnCode = (int)VCDiffResult.EOD;
                     value = 0;
                     return false;
             }
@@ -284,10 +288,12 @@ namespace VCDiff.Decoders
             switch (parsed)
             {
                 case (int)VCDiffResult.ERROR:
+                    returnCode = (int)VCDiffResult.ERROR;
                     value = 0;
                     return false;
 
                 case (int)VCDiffResult.EOD:
+                    returnCode = (int)VCDiffResult.EOD;
                     value = 0;
                     return false;
             }
