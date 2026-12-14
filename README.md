@@ -9,16 +9,29 @@ This is a hard fork of [VCDiff](https://github.com/Metric/VCDiff), originally wr
 
 Large chunks have been rewritten, and heavily optimized to be *extremely fast*, using vector intrinsics, as well as `Memory<byte>` and `Span<byte>` APIs as well as a sprinkling of unsafe pointer access to eke out every bit of performance possible. Non-scientific preliminary testing shows up to a 30x to 50x speedup compared to the original library when diffing a 2MB file. 
 
-Support for [xdelta3](https://github.com/jmacd/xdelta) checksums have also been included. Testing was done with xdelta 3.1, support for xdelta 3.0 patch files has not been tested. Only patch files without external compression (`-S none`) are supported. 
+Support for [xdelta3](https://github.com/jmacd/xdelta) patches has also been included. Testing was done with xdelta 3.1 and 3.2; xdelta 3.0 patch files have not been tested. Sources and targets larger than 2 GB are supported, including xdelta3 patches with 64-bit source segments.
 
 |Format|Encoding|Decoding|
 |------|--------|--------|
 |RFC3284-compliant VCDIFF|✔️|✔️|
 |SDHC with Adler32 Checksum|✔️|✔️|
 |SDHC Interleaved (with and without Adler32 Checksum)|✔️|✔️|
-|xdelta3 with Adler32 Checksum (without compression)|✔️|✔️|
-|xdelta3 with Adler32 Checksum and `VCD_APPHEADER` (without compression)|❌|✔️|
-|xdelta3 with external compression|❌|❌|
+|xdelta3 with Adler32 Checksum|✔️|✔️|
+|xdelta3 with `VCD_APPHEADER`, including 3.2 armor digests|❌|✔️|
+|xdelta3 secondary compression with LZMA (`-S lzma`, the 3.2 default)|❌|✔️|
+|xdelta3 secondary compression with DJW or FGK (`-S djw`, `-S fgk`)|❌|❌|
+|xdelta3 external compression of the source (gzip, bzip2, xz, compress)|❌|✔️|
+|xdelta3 external compression of the target|❌|❌|
+
+The application header is available from `VcDecoder.ApplicationHeader`, and xdelta3 headers are parsed into `VcDecoder.XDelta3Header`, which names the source and target files, their external compression and level, and their armor digests. Armor digests are not verified.
+
+When xdelta3 encodes a source or target that was compressed with gzip, bzip2, xz or compress, it computes the delta over the decompressed data and records the compression in the application header. Pass `decompressSource: true` to decompress such a source into a temporary file before decoding. The output is always the decompressed target; recompress it with the tool named by `XDelta3Header.TargetCompression` if you need the compressed file.
+
+```csharp
+using var decoder = new VcDecoder(compressedSource, delta, output, decompressSource: true);
+VCDiffResult result = decoder.Decode(out long bytesWritten);
+ExternalCompression targetCompression = decoder.XDelta3Header?.TargetCompression ?? ExternalCompression.None;
+```
 
 Wherever possible, SSE3 or AVX2 extensions are used on supported systems. Speeds are comparable, albeit slightly slower than the native xdelta3, depending on the chosen blocksize. A lot of work has gone into optimizing out the overhead of garbage collection and memory access through `Memory<T>`, as well as parallelizing computational work with SIMD extensions.
 
@@ -27,7 +40,7 @@ Wherever possible, SSE3 or AVX2 extensions are used on supported systems. Speeds
 
 This is a full implementation of open-vcdiff in C# based on [Google's open-vcdiff](https://github.com/google/open-vcdiff). This is written entirely in C# - no external C++ libraries required. This includes proper SDHC support with interleaving and checksums. The only thing it does not support is encoding with a custom CodeTable currently. Will be added later if requested, or feel free to add it in and send a pull request.
 
-It is fully compatible with Google's open-vcdiff for encoding and decoding. If you find any bugs please let me know. I tried to test as thoroughly as possible between this and Google's github version. The largest file I tested with was 10MB. Should be able to support up to 2-4GB depending on your system.
+It is fully compatible with Google's open-vcdiff for encoding and decoding. If you find any bugs please let me know. I tried to test as thoroughly as possible between this and Google's github version. Sources and targets larger than 2 GB are supported.
 
 ## Requirements
 Vector intrinsics and the `Span<T>` and `Memory<T>` memory APIs require .netstandard 2.1.
