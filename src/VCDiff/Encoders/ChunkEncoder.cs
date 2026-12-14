@@ -144,7 +144,7 @@ namespace VCDiff.Encoders
                 windowEncoder?.Add(newData.ReadBytesAsSpan((int)bestMatch.tOffset));
             }
 
-            windowEncoder?.Copy((int)bestMatch.sOffset, (int)bestMatch.size);
+            windowEncoder?.Copy(bestMatch.sOffset, (int)bestMatch.size);
 
             return bestMatch.size + bestMatch.tOffset;
         }

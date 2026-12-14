@@ -121,7 +121,7 @@ namespace VCDiff.Encoders
 #if NET5_0 || NET5_0_OR_GREATER
         [SkipLocalsInit]
 #endif
-        public void Copy(int offset, int length)
+        public void Copy(long offset, int length)
         {
             byte mode = addrCache.EncodeAddress(offset, dictionarySize + targetLength, out long encodedAddr);
             EncodeInstruction(VCDiffInstructionType.COPY, length, mode);
@@ -193,7 +193,7 @@ namespace VCDiff.Encoders
             {
                 outputStream.WriteByte((byte)VCDiffWindowFlags.VCDSOURCE); //win indicator
             }
-            VarIntBE.AppendInt32((int)dictionarySize, outputStream); //dictionary size
+            VarIntBE.AppendInt64(dictionarySize, outputStream); //dictionary size
             VarIntBE.AppendInt32(0, outputStream); //dictionary start position 0 is default aka encompass the whole dictionary
 
             VarIntBE.AppendInt32(lengthOfDelta, outputStream); //length of delta
