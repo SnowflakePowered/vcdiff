@@ -18,20 +18,10 @@ Support for [xdelta3](https://github.com/jmacd/xdelta) patches has also been inc
 |SDHC Interleaved (with and without Adler32 Checksum)|✔️|✔️|
 |xdelta3 with Adler32 Checksum|✔️|✔️|
 |xdelta3 with `VCD_APPHEADER`, including 3.2 armor digests|❌|✔️|
-|xdelta3 secondary compression with LZMA (`-S lzma`, the 3.2 default)|❌|✔️|
-|xdelta3 secondary compression with DJW or FGK (`-S djw`, `-S fgk`)|❌|❌|
+|xdelta3 secondary compression with LZMA|❌|✔️|
+|xdelta3 secondary compression with DJW or FGK|❌|❌|
 |xdelta3 external compression of the source (gzip, bzip2, xz, compress)|❌|✔️|
 |xdelta3 external compression of the target|❌|❌|
-
-The application header is available from `VcDecoder.ApplicationHeader`, and xdelta3 headers are parsed into `VcDecoder.XDelta3Header`, which names the source and target files, their external compression and level, and their armor digests. Armor digests are not verified.
-
-When xdelta3 encodes a source or target that was compressed with gzip, bzip2, xz or compress, it computes the delta over the decompressed data and records the compression in the application header. Pass `decompressSource: true` to decompress such a source into a temporary file before decoding. The output is always the decompressed target; recompress it with the tool named by `XDelta3Header.TargetCompression` if you need the compressed file.
-
-```csharp
-using var decoder = new VcDecoder(compressedSource, delta, output, decompressSource: true);
-VCDiffResult result = decoder.Decode(out long bytesWritten);
-ExternalCompression targetCompression = decoder.XDelta3Header?.TargetCompression ?? ExternalCompression.None;
-```
 
 Wherever possible, SSE3 or AVX2 extensions are used on supported systems. Speeds are comparable, albeit slightly slower than the native xdelta3, depending on the chosen blocksize. A lot of work has gone into optimizing out the overhead of garbage collection and memory access through `Memory<T>`, as well as parallelizing computational work with SIMD extensions.
 
